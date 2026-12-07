@@ -82,6 +82,18 @@ def analysis_body(item: dict) -> list[str]:
     return lines
 
 
+def short_court_name(item: dict) -> str:
+    names = {
+        "9951": "ВП ВС",
+        "9911": "КГС ВС",
+        "9921": "КАС ВС",
+        "9931": "КЦС ВС",
+    }
+    return names.get(str(item.get("court_code", "")).strip()) or safe_text(
+        item.get("court_name"), ""
+    )
+
+
 def build_post(
     items: list[dict],
     run_at: str,
@@ -106,7 +118,7 @@ def build_post(
         lines.append(f"Підготовлено: {run_at_display}")
     lines.append("")
 
-    if intro:
+    if intro and not all(structured_analysis(item) for item in items):
         lines.append(intro)
         lines.append("")
 
@@ -122,19 +134,28 @@ def build_post(
 
         if structured_analysis(item):
             lines.append(f"{idx}) {' '.join(item['title'].split())}")
-            lines.append(f"Справа № {cause_num}")
+            court = short_court_name(item)
+            case_line = f"Справа № {cause_num}"
+            if court:
+                case_line += f" · {court}"
+            lines.append(case_line)
+            dates = []
+            if adjudication_date:
+                dates.append(f"Постанова: {adjudication_date}")
+            if date_publ:
+                dates.append(f"Опубліковано: {date_publ}")
+            if dates:
+                lines.append(" · ".join(dates))
         else:
             lines.append(f"{idx}) Справа № {cause_num}")
-
-        if source_stream == "vs_fallback":
-            court_name = safe_text(item.get("court_name"), "")
-            if court_name:
-                lines.append(f"Суд: {court_name}")
-
-        if adjudication_date:
-            lines.append(f"Дата постанови: {adjudication_date}")
-        if date_publ:
-            lines.append(f"Дата публікації: {date_publ}")
+            if source_stream == "vs_fallback":
+                court_name = safe_text(item.get("court_name"), "")
+                if court_name:
+                    lines.append(f"Суд: {court_name}")
+            if adjudication_date:
+                lines.append(f"Дата постанови: {adjudication_date}")
+            if date_publ:
+                lines.append(f"Дата публікації: {date_publ}")
 
         if structured_analysis(item):
             lines.append("")
@@ -315,7 +336,12 @@ def main() -> None:
         set_pending_output(False)
         return
 
-    output_path.write_text(render_batch(doc_ids, settings), encoding="utf-8")
+    post_text = render_batch(doc_ids, settings)
+    telegram_units = len(post_text.encode("utf-16-le")) // 2
+    logging.info("Обсяг дайджесту: %s/4096 одиниць UTF-16", telegram_units)
+    if telegram_units > 4096:
+        logging.warning("Дайджест перевищує ліміт Telegram; збережено повний текст для штатного TXT fallback")
+    output_path.write_text(post_text, encoding="utf-8")
     # Workflow зобов'язаний закомітити цей стан ДО виклику Telegram.
     state["in_flight"] = doc_ids
     save_publication_state(state)
