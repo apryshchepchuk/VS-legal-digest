@@ -47,6 +47,41 @@ def format_date_only(value: str) -> str:
     return date_obj.strftime("%d.%m.%Y")
 
 
+def structured_analysis(item: dict) -> bool:
+    # Новий формат визначаємо за полями, а не за датою аналізу.
+    return "key_positions" in item or "title" in item
+
+
+def analysis_body(item: dict) -> list[str]:
+    """Єдине джерело перевірки та формування змісту для обох форматів JSON."""
+    if not structured_analysis(item):
+        # Старі аналізи відтворюємо без змін: сумісність із чергою публікації.
+        legacy = item.get("telegram_line")
+        if not isinstance(legacy, str) or not legacy.strip():
+            raise RuntimeError("Відсутній або некоректний telegram_line")
+        return [legacy.strip()]
+
+    title = item.get("title")
+    summary = item.get("short_summary")
+    positions = item.get("key_positions")
+    if not isinstance(title, str) or not title.strip():
+        raise RuntimeError("Відсутній або некоректний title")
+    if not isinstance(summary, str) or not summary.strip():
+        raise RuntimeError("Відсутній або некоректний short_summary")
+    if not isinstance(positions, list) or any(
+        not isinstance(position, str) or not position.strip() for position in positions
+    ):
+        raise RuntimeError("Відсутній або некоректний key_positions")
+
+    lines = [" ".join(summary.split())]
+    if len(positions) == 1:
+        lines.extend(["", "Ключовий висновок:", " ".join(positions[0].split())])
+    elif positions:
+        lines.extend(["", "Ключові висновки:"])
+        lines.extend(f"– {' '.join(position.split())}" for position in positions)
+    return lines
+
+
 def build_post(
     items: list[dict],
     run_at: str,
@@ -80,12 +115,16 @@ def build_post(
 
     for idx, item in enumerate(items, start=1):
         cause_num = safe_text(item.get("cause_num"))
-        telegram_line = safe_text(item.get("telegram_line"))
+        body = analysis_body(item)
         doc_url = safe_text(item.get("doc_url"), "")
         adjudication_date = format_date_only(str(item.get("adjudication_date", "")))
         date_publ = format_date_only(str(item.get("date_publ", "")))
 
-        lines.append(f"{idx}) Справа № {cause_num}")
+        if structured_analysis(item):
+            lines.append(f"{idx}) {' '.join(item['title'].split())}")
+            lines.append(f"Справа № {cause_num}")
+        else:
+            lines.append(f"{idx}) Справа № {cause_num}")
 
         if source_stream == "vs_fallback":
             court_name = safe_text(item.get("court_name"), "")
@@ -97,9 +136,13 @@ def build_post(
         if date_publ:
             lines.append(f"Дата публікації: {date_publ}")
 
-        lines.append(telegram_line)
+        if structured_analysis(item):
+            lines.append("")
+        lines.extend(body)
 
         if doc_url:
+            if structured_analysis(item):
+                lines.append("")
             lines.append(f"Текст: {doc_url}")
 
         lines.append("")
@@ -156,8 +199,12 @@ def load_publication_state(*, initialize: bool = False) -> dict:
 def load_analysis(doc_id: str) -> dict:
     path = ROOT_DIR / "data" / "processed" / "analysis" / f"{doc_id}.json"
     item = load_json(path, default=None)
-    if not isinstance(item, dict) or str(item.get("doc_id", "")) != doc_id or not str(item.get("telegram_line") or "").strip():
+    if not isinstance(item, dict) or str(item.get("doc_id", "")) != doc_id:
         raise RuntimeError(f"Відсутній або некоректний аналіз doc_id={doc_id}")
+    try:
+        analysis_body(item)
+    except RuntimeError as exc:
+        raise RuntimeError(f"Некоректний аналіз doc_id={doc_id}: {exc}") from exc
     return item
 
 
