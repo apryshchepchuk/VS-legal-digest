@@ -8,7 +8,7 @@ import requests
 
 from common import ROOT_DIR, load_settings, setup_logging
 from build_daily_telegram_post import (
-    load_publication_state, read_ids, render_batch, save_publication_state,
+    load_publication_state, read_ids, render_batch, save_publication_state, telegram_length,
 )
 
 
@@ -42,6 +42,8 @@ def main() -> None:
         text = post_path.read_text(encoding="utf-8").strip()
         if not text or text != render_batch(doc_ids, settings).strip():
             raise RuntimeError("Текст не відповідає підготовленим doc_id")
+        html_text = render_batch(doc_ids, settings, html_mode=True).strip()
+        visible_length = telegram_length(html_text)
     except Exception:
         release_batch(state)
         raise
@@ -49,10 +51,14 @@ def main() -> None:
     base_url = f"https://api.telegram.org/bot{token}"
     # Не повторюємо HTTP-запит автоматично: timeout не доводить, що пост не надіслано.
     try:
-        if len(text.encode("utf-16-le")) // 2 <= 4096:
+        if visible_length <= 4096:
             response = requests.post(
                 f"{base_url}/sendMessage",
-                json={"chat_id": chat_id, "text": text, "disable_notification": disable_notification},
+                json={
+                    "chat_id": chat_id, "text": html_text, "parse_mode": "HTML",
+                    "link_preview_options": {"is_disabled": True},
+                    "disable_notification": disable_notification,
+                },
                 timeout=60, allow_redirects=False,
             )
         else:
