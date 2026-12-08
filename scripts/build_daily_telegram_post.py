@@ -4,6 +4,9 @@ import logging
 import os
 import sys
 from datetime import datetime
+from html import escape
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -94,81 +97,88 @@ def short_court_name(item: dict) -> str:
     )
 
 
+def digest_date(value: str, timezone_name: str) -> str:
+    display = format_iso_datetime(value, timezone_name)
+    try:
+        date = datetime.strptime(display, "%d.%m.%Y %H:%M")
+    except ValueError:
+        return display
+    months = (
+        "січня", "лютого", "березня", "квітня", "травня", "червня",
+        "липня", "серпня", "вересня", "жовтня", "листопада", "грудня",
+    )
+    return f"{date.day} {months[date.month - 1]} {date.year} року"
+
+
+class VisibleTextParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def telegram_length(html_text: str) -> int:
+    parser = VisibleTextParser()
+    parser.feed(html_text)
+    parser.close()
+    return len("".join(parser.parts).encode("utf-16-le")) // 2
+
+
 def build_post(
     items: list[dict],
     run_at: str,
     timezone_name: str,
     source_stream: str,
+    *,
+    html_mode: bool = False,
 ) -> str:
-    lines: list[str] = []
+    def fmt(value: str, tag: str = "") -> str:
+        if not html_mode:
+            return value
+        escaped = escape(value, quote=False)
+        return f"<{tag}>{escaped}</{tag}>" if tag else escaped
 
-    run_at_display = format_iso_datetime(run_at, timezone_name)
+    separator = "━━━━━━━━━━━━━━"
+    title = (
+        "⚖ Судова практика Великої Палати ВС"
+        if source_stream == "vp"
+        else "⚖ Судова практика Верховного Суду"
+    )
+    header = [fmt(title, "b")]
+    if date := digest_date(run_at, timezone_name):
+        header.append(fmt(date, "i"))
 
-    if source_stream == "vs_fallback":
-        title = "Щоденний дайджест постанов Верховного Суду"
-        intro = (
-            "Добірка постанов Верховного Суду з пріоритетних категорій."
-        )
-    else:
-        title = "Щоденний дайджест постанов Великої Палати ВС"
-        intro = None
-
-    lines.append(title)
-    if run_at_display:
-        lines.append(f"Підготовлено: {run_at_display}")
-    lines.append("")
-
-    if intro and not all(structured_analysis(item) for item in items):
-        lines.append(intro)
-        lines.append("")
-
-    lines.append(f"Постанов у добірці: {len(items)}")
-    lines.append("")
-
+    blocks = ["\n".join(header)]
     for idx, item in enumerate(items, start=1):
+        body = analysis_body(item)  # Валідація обох форматів.
         cause_num = safe_text(item.get("cause_num"))
-        body = analysis_body(item)
-        doc_url = safe_text(item.get("doc_url"), "")
-        adjudication_date = format_date_only(str(item.get("adjudication_date", "")))
-        date_publ = format_date_only(str(item.get("date_publ", "")))
+        court = short_court_name(item)
+        if not court and source_stream == "vp":
+            court = "ВП ВС"
+        decision_date = format_date_only(str(item.get("adjudication_date", "")))
+        metadata = " · ".join(part for part in (court, decision_date, f"№ {cause_num}") if part)
+        structured = structured_analysis(item)
+        heading = " ".join(item["title"].split()) if structured else f"Справа № {cause_num}"
+        parts = [fmt(f"{idx:02d}. {heading}", "b") + "\n" + fmt(metadata, "i")]
+        parts.append(fmt(body[0]))
+        if structured and item["key_positions"]:
+            positions = item["key_positions"]
+            label = "Ключовий висновок" if len(positions) == 1 else "Ключові висновки"
+            parts.append(fmt(label, "b"))
+            parts.extend(fmt("▸ " + " ".join(position.split())) for position in positions)
 
-        if structured_analysis(item):
-            lines.append(f"{idx}) {' '.join(item['title'].split())}")
-            court = short_court_name(item)
-            case_line = f"Справа № {cause_num}"
-            if court:
-                case_line += f" · {court}"
-            lines.append(case_line)
-            dates = []
-            if adjudication_date:
-                dates.append(f"Постанова: {adjudication_date}")
-            if date_publ:
-                dates.append(f"Опубліковано: {date_publ}")
-            if dates:
-                lines.append(" · ".join(dates))
-        else:
-            lines.append(f"{idx}) Справа № {cause_num}")
-            if source_stream == "vs_fallback":
-                court_name = safe_text(item.get("court_name"), "")
-                if court_name:
-                    lines.append(f"Суд: {court_name}")
-            if adjudication_date:
-                lines.append(f"Дата постанови: {adjudication_date}")
-            if date_publ:
-                lines.append(f"Дата публікації: {date_publ}")
+        url = safe_text(item.get("doc_url"), "")
+        if url:
+            parsed = urlsplit(url)
+            if html_mode and parsed.scheme in ("http", "https") and parsed.hostname:
+                parts.append(f'<a href="{escape(url, quote=True)}">↗ Повний текст постанови</a>')
+            else:
+                parts.append(fmt(f"↗ Повний текст постанови: {url}"))
+        blocks.append("\n\n".join(parts))
 
-        if structured_analysis(item):
-            lines.append("")
-        lines.extend(body)
-
-        if doc_url:
-            if structured_analysis(item):
-                lines.append("")
-            lines.append(f"Текст: {doc_url}")
-
-        lines.append("")
-
-    return "\n".join(lines).strip() + "\n"
+    return ("\n\n" + separator + "\n\n").join(blocks) + "\n"
 
 
 def publication_path() -> Path:
@@ -256,14 +266,14 @@ def select_pending(state: dict, settings: dict) -> list[str]:
     return [str(item["doc_id"]) for item in items if stream_of(item) == stream and str(item.get("analyzed_at") or "") == analyzed_at][:limit]
 
 
-def render_batch(doc_ids: list[str], settings: dict) -> str:
+def render_batch(doc_ids: list[str], settings: dict, *, html_mode: bool = False) -> str:
     items = [load_analysis(doc_id) for doc_id in doc_ids]
     if not items:
         return ""
     stream = stream_of(items[0])
     if any(stream_of(item) != stream for item in items):
         raise RuntimeError("У добірці змішані джерела")
-    return build_post(items, str(items[0].get("analyzed_at") or ""), settings.get("timezone", "Europe/Kyiv"), stream)
+    return build_post(items, str(items[0].get("analyzed_at") or ""), settings.get("timezone", "Europe/Kyiv"), stream, html_mode=html_mode)
 
 
 def set_pending_output(has_pending: bool) -> None:
@@ -337,7 +347,7 @@ def main() -> None:
         return
 
     post_text = render_batch(doc_ids, settings)
-    telegram_units = len(post_text.encode("utf-16-le")) // 2
+    telegram_units = telegram_length(render_batch(doc_ids, settings, html_mode=True).strip())
     logging.info("Обсяг дайджесту: %s/4096 одиниць UTF-16", telegram_units)
     if telegram_units > 4096:
         logging.warning("Дайджест перевищує ліміт Telegram; збережено повний текст для штатного TXT fallback")
