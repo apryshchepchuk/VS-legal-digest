@@ -4,11 +4,11 @@
     2026
   ],
   "dataset_latest_publications": {
-    "2026": "2026-12-10"
+    "2026": "2026-12-11"
   },
   "window_days": 60,
-  "selected_count": 10,
-  "pending_new_count": 10,
+  "selected_count": 11,
+  "pending_new_count": 11,
   "min_pending_docs_to_stop": 5,
   "vs_fallback_min_pending_docs_to_stop": 5,
   "windows_tried": [
