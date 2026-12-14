@@ -1,13 +1,13 @@
 {
   "2026": {
-    "url": "https://court.gov.ua/storage/portal/open_data_files/91509/7636/d2254af693d7c6fb9ad0e8de722e3be8.zip",
+    "url": "https://court.gov.ua/storage/portal/open_data_files/91509/7636/bd507d66e5744e152dc112fec345ad4e.zip",
     "source": "passport",
-    "saved_at": "2026-12-13T07:30:02.529939+00:00",
+    "saved_at": "2026-12-14T11:26:12.088790+00:00",
     "passport_url": "https://dsa.court.gov.ua/open_data_json.php?json=7636",
     "zip_name": "edrsr_data_2026.zip",
-    "latest_date_publ": "2026-12-12",
+    "latest_date_publ": "2026-12-13",
     "age_days": 1,
-    "total_rows": 9195578,
+    "total_rows": 9198261,
     "selected_rows": 17129
   }
 }
