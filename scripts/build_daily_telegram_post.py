@@ -13,6 +13,10 @@ from zoneinfo import ZoneInfo
 from common import ROOT_DIR, load_json, load_settings, parse_date, save_json, setup_logging
 
 
+TELEGRAM_TARGET_LENGTH = 4000
+TELEGRAM_MAX_LENGTH = 4096
+
+
 def safe_text(value: object, fallback: str = "—") -> str:
     text = str(value or "").strip()
     return text if text else fallback
@@ -150,8 +154,8 @@ def build_post(
     if date := digest_date(run_at, timezone_name):
         header.append(fmt(date, "i"))
 
-    blocks = ["\n".join(header)]
-    for idx, item in enumerate(items, start=1):
+    blocks: list[str] = []
+    for item in items:
         body = analysis_body(item)  # Валідація обох форматів.
         cause_num = safe_text(item.get("cause_num"))
         court = short_court_name(item)
@@ -161,7 +165,7 @@ def build_post(
         metadata = " · ".join(part for part in (court, decision_date, f"№ {cause_num}") if part)
         structured = structured_analysis(item)
         heading = " ".join(item["title"].split()) if structured else f"Справа № {cause_num}"
-        parts = [fmt(f"{idx:02d}. {heading}", "b") + "\n" + fmt(metadata, "i")]
+        parts = [fmt(heading, "b") + "\n" + fmt(metadata, "i")]
         parts.append(fmt(body[0]))
         if structured and item["key_positions"]:
             positions = item["key_positions"]
@@ -178,7 +182,9 @@ def build_post(
                 parts.append(fmt(f"↗ Повний текст постанови: {url}"))
         blocks.append("\n\n".join(parts))
 
-    return ("\n\n" + separator + "\n\n").join(blocks) + "\n"
+    header_text = "\n".join(header)
+    body_text = ("\n\n" + separator + "\n\n").join(blocks)
+    return "\n\n".join(part for part in (header_text, body_text) if part) + "\n"
 
 
 def publication_path() -> Path:
@@ -276,6 +282,26 @@ def render_batch(doc_ids: list[str], settings: dict, *, html_mode: bool = False)
     return build_post(items, str(items[0].get("analyzed_at") or ""), settings.get("timezone", "Europe/Kyiv"), stream, html_mode=html_mode)
 
 
+def fit_publication_batch(doc_ids: list[str], settings: dict) -> tuple[list[str], int]:
+    """Найбільший префікс черги в межах робочого ліміту, без обрізання тексту."""
+    if not doc_ids:
+        return [], 0
+
+    for count in range(len(doc_ids), 0, -1):
+        candidate_ids = doc_ids[:count]
+        units = telegram_length(render_batch(candidate_ids, settings, html_mode=True).strip())
+        logging.info(
+            "Перевірка обсягу: %s постанов, %s/%s одиниць UTF-16",
+            count, units, TELEGRAM_TARGET_LENGTH,
+        )
+        if units <= TELEGRAM_TARGET_LENGTH or count == 1:
+            # Якщо навіть одна постанова завелика, send_to_telegram.py
+            # збереже чинний fallback: одне повідомлення або повний TXT.
+            return candidate_ids, units
+
+    raise AssertionError("Недосяжний стан fit_publication_batch")
+
+
 def set_pending_output(has_pending: bool) -> None:
     path = os.getenv("GITHUB_OUTPUT")
     if path:
@@ -346,11 +372,21 @@ def main() -> None:
         set_pending_output(False)
         return
 
+    selected_ids = doc_ids
+    doc_ids, telegram_units = fit_publication_batch(selected_ids, settings)
+    deferred_ids = selected_ids[len(doc_ids):]
+    if deferred_ids:
+        logging.info(
+            "Відкладено до наступної публікації %s аналізів: %s",
+            len(deferred_ids), ", ".join(deferred_ids),
+        )
     post_text = render_batch(doc_ids, settings)
-    telegram_units = telegram_length(render_batch(doc_ids, settings, html_mode=True).strip())
-    logging.info("Обсяг дайджесту: %s/4096 одиниць UTF-16", telegram_units)
-    if telegram_units > 4096:
-        logging.warning("Дайджест перевищує ліміт Telegram; збережено повний текст для штатного TXT fallback")
+    logging.info(
+        "Обсяг дайджесту: %s/%s одиниць UTF-16 (робочий ліміт %s)",
+        telegram_units, TELEGRAM_MAX_LENGTH, TELEGRAM_TARGET_LENGTH,
+    )
+    if telegram_units > TELEGRAM_MAX_LENGTH:
+        logging.warning("Навіть одна постанова перевищує ліміт Telegram; збережено повний текст для штатного TXT fallback")
     output_path.write_text(post_text, encoding="utf-8")
     # Workflow зобов'язаний закомітити цей стан ДО виклику Telegram.
     state["in_flight"] = doc_ids
