@@ -7,8 +7,8 @@
     "2026": "2026-12-14"
   },
   "window_days": 365,
-  "selected_count": 191,
-  "pending_new_count": 191,
+  "selected_count": 188,
+  "pending_new_count": 188,
   "min_pending_docs_to_stop": 5,
   "vs_fallback_min_pending_docs_to_stop": 5,
   "windows_tried": [
