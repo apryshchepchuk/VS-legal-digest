@@ -1,11 +1,11 @@
 {
-  "run_at": "2026-12-16T02:30:44.164664+02:00",
+  "run_at": "2026-12-17T07:12:09.922967+02:00",
   "doc_ids": [
-    "135124420",
-    "135082775",
-    "135082706"
+    "142383992",
+    "142382755",
+    "142382706"
   ],
   "source_stream": "vs_fallback",
   "source_stream_label": "Верховний Суд (fallback)",
-  "selection_window_days": 365
+  "selection_window_days": 60
 }
